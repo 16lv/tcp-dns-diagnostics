@@ -48,6 +48,10 @@ def validate_host(host: str) -> str:
     cleaned = host.strip()
     if not cleaned:
         raise ValueError("Host must not be empty")
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1].strip()
+        if not cleaned:
+            raise ValueError("Host must not be empty")
     try:
         ipaddress.ip_address(cleaned)
         return cleaned
@@ -213,6 +217,21 @@ def build_diagnostic_report(
     }
 
 
+def format_report_text(report: dict[str, Any]) -> str:
+    dns = report["dns"]
+    summary = report["summary"]
+    lines = [
+        f"Target: {report['target_host']}",
+        f"DNS: {dns['status']} ({dns['elapsed_ms']} ms) -> {', '.join(dns['addresses']) or 'none'}",
+        f"Ports: {summary['open_ports']}/{summary['total_ports']} open",
+    ]
+    for check in report["tcp_checks"]:
+        lines.append(
+            f"  - TCP {check['port']:<5} {check['status']:<20} ({check['elapsed_ms']} ms) {check['explanation']}"
+        )
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run DNS resolution timing and concurrent TCP port checks."
@@ -232,6 +251,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Socket timeout in seconds per port (default: 3.0)",
     )
     parser.add_argument(
+        "--format",
+        choices=("json", "text"),
+        default="json",
+        help="Output format (default: json)",
+    )
+    parser.add_argument(
         "--fail-on-unreachable",
         action="store_true",
         help="Return exit code 1 if any requested port is unreachable",
@@ -248,7 +273,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    print(json.dumps(report, indent=2))
+    if args.format == "text":
+        print(format_report_text(report))
+    else:
+        print(json.dumps(report, indent=2))
     if args.fail_on_unreachable and report["summary"]["unreachable_ports"] > 0:
         return 1
     return 0

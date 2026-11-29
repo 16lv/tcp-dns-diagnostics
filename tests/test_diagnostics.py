@@ -127,3 +127,19 @@ def test_cli_fail_on_unreachable_and_invalid_input_exit_codes(
 
     assert main(["localhost", "--ports", "0"]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def test_bracketed_ipv6_validation_and_text_report_output(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert validate_host("[::1]") == "::1"
+    fake_addrinfo = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0))]
+    with (
+        patch("socket.getaddrinfo", return_value=fake_addrinfo),
+        patch("socket.create_connection", return_value=MagicMock()),
+    ):
+        assert main(["[::1]", "--ports", "443", "--format", "text"]) == 0
+        out = capsys.readouterr().out
+        assert "Target: ::1" in out
+        assert "Ports: 1/1 open" in out
+        assert "CONNECTED" in out
