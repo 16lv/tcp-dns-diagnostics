@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import re
 import socket
 import sys
@@ -42,6 +43,12 @@ def _validate_port(port: int) -> int:
     if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
         raise ValueError(f"Port must be an integer between 1 and 65535 (got {port!r})")
     return port
+
+
+def _validate_timeout(timeout_seconds: float) -> float:
+    if isinstance(timeout_seconds, bool) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0.0:
+        raise ValueError("timeout_seconds must be a positive finite number")
+    return float(timeout_seconds)
 
 
 def validate_host(host: str) -> str:
@@ -98,8 +105,7 @@ def check_tcp_connectivity(
 ) -> TcpProbeResult:
     cleaned = validate_host(host)
     _validate_port(port)
-    if timeout_seconds <= 0:
-        raise ValueError("Timeout must be positive")
+    timeout_seconds = _validate_timeout(timeout_seconds)
 
     t0 = time.perf_counter()
     try:
@@ -155,8 +161,7 @@ def build_diagnostic_report(
     ports: list[int],
     timeout_seconds: float = 3.0,
 ) -> dict[str, Any]:
-    if timeout_seconds <= 0.0:
-        raise ValueError("timeout_seconds must be positive")
+    timeout_seconds = _validate_timeout(timeout_seconds)
     if not ports:
         raise ValueError("ports must contain at least one TCP port")
 
@@ -199,6 +204,9 @@ def build_diagnostic_report(
             for port in unique_ports
         ]
     open_count = sum(1 for r in tcp_results if r.reachable)
+    status_counts: dict[str, int] = {}
+    for result in tcp_results:
+        status_counts[result.status] = status_counts.get(result.status, 0) + 1
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "target_host": dns_result.host,
@@ -209,6 +217,7 @@ def build_diagnostic_report(
             "open_ports": open_count,
             "unreachable_ports": len(tcp_results) - open_count,
             "resolved_addresses": len(dns_result.addresses),
+            "status_counts": status_counts,
         },
         "note": (
             "TCP handshake checks give a more reliable view of port reachability "

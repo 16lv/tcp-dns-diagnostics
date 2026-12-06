@@ -143,3 +143,27 @@ def test_bracketed_ipv6_validation_and_text_report_output(
         assert "Target: ::1" in out
         assert "Ports: 1/1 open" in out
         assert "CONNECTED" in out
+
+
+def test_rejects_non_finite_timeouts_and_populates_status_counts() -> None:
+    with pytest.raises(ValueError, match="positive finite number"):
+        build_diagnostic_report("127.0.0.1", [80], timeout_seconds=float("nan"))
+    with pytest.raises(ValueError, match="positive finite number"):
+        check_tcp_connectivity("127.0.0.1", 80, timeout_seconds=float("inf"))
+
+    fake_addrinfo = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+    def conn_side_effect(addr: tuple[str, int], timeout: float = 1.0) -> MagicMock:
+        if addr[1] == 80:
+            return MagicMock()
+        raise ConnectionRefusedError()
+
+    with (
+        patch("socket.getaddrinfo", return_value=fake_addrinfo),
+        patch("socket.create_connection", side_effect=conn_side_effect),
+    ):
+        report = build_diagnostic_report("127.0.0.1", [80, 443, 8443], timeout_seconds=1.5)
+        assert report["summary"]["status_counts"] == {
+            "CONNECTED": 1,
+            "CONNECTION_REFUSED": 2,
+        }
